@@ -164,9 +164,9 @@ def count_tokens(text, model=None, provider=None):
     # Most LLMs use roughly 1 token per 4 characters (conservative estimate)
     return len(text) // 4
 
-def _call_openai_with_finish_reason(model, messages, api_key):
+def _call_openai_with_finish_reason(model, messages, api_key, base_url=None):
     """Call OpenAI API and extract finish reason"""
-    client = openai.OpenAI(api_key=api_key)
+    client = openai.OpenAI(api_key=api_key, base_url=base_url)
     response = client.chat.completions.create(
         model=model,
         messages=messages,
@@ -319,10 +319,18 @@ def Ollama_API_with_finish_reason(model, prompt, api_key=None, chat_history=None
     
     for attempt in range(max_retries):
         try:
-            if config_provider == "openai":
+            if config_provider in ("openai", "openrouter"):
                 if api_key is None:
-                    api_key = get_api_key("openai") or os.getenv("CHATGPT_API_KEY")
-                content, finish_reason = _call_openai_with_finish_reason(model, messages, api_key)
+                    if config_provider == "openrouter":
+                        api_key = os.getenv("OPENROUTER_API_KEY") or get_api_key("openrouter") or os.getenv("OPENAI_API_KEY")
+                    else:
+                        api_key = get_api_key("openai") or os.getenv("CHATGPT_API_KEY")
+                base_url = (
+                    os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+                    if config_provider == "openrouter"
+                    else os.getenv("OPENAI_BASE_URL")
+                )
+                content, finish_reason = _call_openai_with_finish_reason(model, messages, api_key, base_url=base_url)
                 return content, finish_reason
             
             elif config_provider == "ollama":

@@ -10,6 +10,8 @@ from shared.config import (
     ANTHROPIC_API_KEY,
     OPENAI_API_KEY,
     OPENAI_BASE_URL,
+    OPENROUTER_API_KEY,
+    OPENROUTER_BASE_URL,
     GEMINI_API_KEY,
     ANTHROPIC_MAX_TOKENS,
     LLM_PROVIDER,
@@ -244,11 +246,64 @@ class GeminiClient:
         return _retry_loop(call, max_retries, base_delay_s, "Gemini")
 
 
+class OpenRouterClient:
+    def __init__(self):
+        self.api_key = OPENROUTER_API_KEY or OPENAI_API_KEY
+        if not self.api_key:
+            raise ValueError("OPENROUTER_API_KEY (or OPENAI_API_KEY) environment variable must be set to use OpenRouter.")
+
+        self.api_url = f"{OPENROUTER_BASE_URL.rstrip('/')}/chat/completions"
+
+    def generate(
+        self,
+        prompt: str,
+        model_name: str,
+        system: Optional[str] = None,
+        as_json: bool = False,
+        max_tokens: Optional[int] = None,
+        max_retries: int = 3,
+        base_delay_s: int = 2,
+    ) -> str:
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "content-type": "application/json",
+            "HTTP-Referer": "https://github.com/ADHD-Worksheets",
+            "X-Title": "ADHD Worksheets",
+        }
+        messages = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
+
+        payload = {"model": model_name, "messages": messages}
+        if as_json:
+            payload["response_format"] = {"type": "json_object"}
+        if max_tokens:
+            payload["max_tokens"] = max_tokens
+
+        def call():
+            response = requests.post(self.api_url, headers=headers, json=payload, timeout=300)
+            response.raise_for_status()
+            choices = response.json().get("choices", [])
+            if not choices:
+                return ""
+            finish = choices[0].get("finish_reason")
+            if finish == "length":
+                raise LLMPipelineError(
+                    f"OpenRouter output truncated (finish_reason=length) for model {model_name}. "
+                    "Raise max_tokens or shrink the input."
+                )
+            return choices[0].get("message", {}).get("content", "") or ""
+
+        return _retry_loop(call, max_retries, base_delay_s, "OpenRouter")
+
+
 _CLIENT_CLASSES = {
     "ollama": OllamaClient,
     "anthropic": AnthropicClient,
     "openai": OpenAIClient,
     "gemini": GeminiClient,
+    "openrouter": OpenRouterClient,
 }
 
 # --- Singleton Client Factory ---
@@ -296,7 +351,14 @@ def generate_json(
             max_tokens=max_tokens,
         )
         try:
-            data = json.loads(raw)
+            cleaned = raw.strip()
+            if cleaned.startswith("```json"):
+                cleaned = cleaned[7:]
+            elif cleaned.startswith("```"):
+                cleaned = cleaned[3:]
+            if cleaned.endswith("```"):
+                cleaned = cleaned[:-3]
+            data = json.loads(cleaned.strip())
             return response_model.model_validate(data)
         except (json.JSONDecodeError, ValidationError) as e:
             last_error = e

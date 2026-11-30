@@ -46,7 +46,7 @@ export const CreateKBPage: React.FC = () => {
         const qForm = new FormData();
         qForm.append('files', qFiles[i]);
         await apiPostForm(`/sessions/${sid}/kb/ingest_questions`, qForm);
-      }
+      } 
 
       for (let i = 0; i < pdfFiles.length; i++) {
         setProgressMessage(`Reference ${i + 1}/${pdfFiles.length}: chunking + embedding ${pdfFiles[i].name}...`);
